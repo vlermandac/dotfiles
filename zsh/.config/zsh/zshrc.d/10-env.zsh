@@ -3,10 +3,30 @@
 # (AI-assisted) Applies to new shells inside long-running Herdr sessions too.
 export BROWSER="open-personal-link"
 
-# Ensure XDG directories exist
-mkdir -p \
+# Ensure XDG directories exist (avoid forking mkdir when already present)
+[[ -d "$XDG_CACHE_HOME/zsh" && -d "$XDG_STATE_HOME/zsh" ]] || mkdir -p \
   "$XDG_CACHE_HOME/zsh" \
   "$XDG_STATE_HOME/zsh"
+
+# Cache generated shell init snippets under $XDG_CACHE_HOME/zsh and bytecode-compile
+# them; rebuild automatically whenever the generating binary is newer.
+_zsh_cache_source() {
+  local cache="$1" ref="$2"
+  shift 2
+  if [[ ! -r "$cache" || ( -n "$ref" && "$ref" -nt "$cache" ) ]]; then
+    local tmp="${cache}.tmp.$$"
+    if "$@" >| "$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
+      mv -f "$tmp" "$cache"
+      zcompile "$cache" 2>/dev/null
+    else
+      rm -f "$tmp"
+      return 1
+    fi
+  elif [[ ! -r "${cache}.zwc" || "$cache" -nt "${cache}.zwc" ]]; then
+    zcompile "$cache" 2>/dev/null
+  fi
+  source "$cache"
+}
 
 # Long-lived user services such as Herdr can start just before Hyprland has
 # imported its session environment.  Recover the live Wayland socket for any
@@ -53,13 +73,19 @@ path=(
 )
 export PATH
 
+if [[ -r "$XDG_DATA_HOME/google-cloud-sdk/path.zsh.inc" ]]; then
+  source "$XDG_DATA_HOME/google-cloud-sdk/path.zsh.inc"
+fi
+
 # Colors
 autoload -Uz colors && colors
-eval "$(dircolors -b)"
+if [[ -n "${commands[dircolors]:-}" ]]; then
+  _zsh_cache_source "$XDG_CACHE_HOME/zsh/init-dircolors.zsh" "${commands[dircolors]}" dircolors -b
+fi
 
 # Tool init
-if command -v zoxide >/dev/null 2>&1; then
-  eval "$(zoxide init zsh)"
+if [[ -n "${commands[zoxide]:-}" ]]; then
+  _zsh_cache_source "$XDG_CACHE_HOME/zsh/init-zoxide.zsh" "${commands[zoxide]}" zoxide init zsh
 fi
 
 # Kitty manual shell integration
@@ -70,6 +96,6 @@ if [[ -n "$KITTY_INSTALLATION_DIR" ]]; then
   unfunction kitty-integration
 fi
 
-if command -v fzf >/dev/null 2>&1; then
-  eval "$(fzf --zsh)"
+if [[ -n "${commands[fzf]:-}" ]]; then
+  _zsh_cache_source "$XDG_CACHE_HOME/zsh/init-fzf.zsh" "${commands[fzf]}" fzf --zsh
 fi

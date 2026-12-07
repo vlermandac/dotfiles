@@ -26,5 +26,5 @@ setopt PROMPT_SUBST
 
 unsetopt MENU_COMPLETE
 
-# Make Ctrl-S not freeze the terminal
-stty stop undef 2>/dev/null
+# Make Ctrl-S not freeze the terminal (only when attached to a TTY)
+[[ -t 0 ]] && stty stop undef 2>/dev/null

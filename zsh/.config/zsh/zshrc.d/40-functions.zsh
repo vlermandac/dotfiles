@@ -63,11 +63,12 @@ add-api-key() {
   load-api-key "$1"
 }
 
-# Rebuild completion dump if needed
+# Rebuild completion dump and cached init snippets if needed
 recomp() {
-  rm -f "$XDG_CACHE_HOME"/zsh/zcompdump-*
+  rm -f "$XDG_CACHE_HOME"/zsh/zcompdump-* "$XDG_CACHE_HOME"/zsh/init-*.zsh "$XDG_CACHE_HOME"/zsh/init-*.zsh.zwc "$XDG_CACHE_HOME"/zsh/completions/_uv "$XDG_CACHE_HOME"/zsh/completions/_uvx
   autoload -Uz compinit
   compinit -d "$XDG_CACHE_HOME/zsh/zcompdump-$ZSH_VERSION"
+  zcompile "$XDG_CACHE_HOME/zsh/zcompdump-$ZSH_VERSION" 2>/dev/null
 }
 
 # Show exported vars matching a pattern

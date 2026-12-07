@@ -1,7 +1,7 @@
 local home = os.getenv("HOME") or ""
 
 local M = {
-    terminal = "kitty",
+    terminal = "kitty --single-instance --instance-group=main",
     file_manager = "thunar",
     menu = "rofi -show drun -show-icons -theme rounded-template",
     main_mod = "SUPER",
@@ -121,7 +121,7 @@ end
 
 function M.launch_terminal()
     if M.active_on(M.monitors.vertical) then
-        M.exec_shell([[kitty --override "font_size=17"]])
+        hl.exec_cmd("kitty --single-instance --instance-group=vertical --override font_size=17")
         return
     end
 

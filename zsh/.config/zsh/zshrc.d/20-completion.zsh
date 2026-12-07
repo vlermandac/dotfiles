@@ -31,18 +31,44 @@ if [[ -d /usr/share/zsh-completions ]]; then
   fpath=(/usr/share/zsh-completions $fpath)
 fi
 
+# Cached lazy-autoloaded completions (uv / uvx)
+_zsh_comp_cache_dir="$XDG_CACHE_HOME/zsh/completions"
+_zsh_comp_dirty=0
+[[ -d "$_zsh_comp_cache_dir" ]] || mkdir -p "$_zsh_comp_cache_dir"
+if [[ -n "${commands[uv]:-}" ]]; then
+  if [[ ! -r "$_zsh_comp_cache_dir/_uv" || "${commands[uv]}" -nt "$_zsh_comp_cache_dir/_uv" ]]; then
+    uv generate-shell-completion zsh >| "$_zsh_comp_cache_dir/_uv.tmp.$$" 2>/dev/null \
+      && mv -f "$_zsh_comp_cache_dir/_uv.tmp.$$" "$_zsh_comp_cache_dir/_uv" \
+      && _zsh_comp_dirty=1 \
+      || rm -f "$_zsh_comp_cache_dir/_uv.tmp.$$"
+  fi
+fi
+if [[ -n "${commands[uvx]:-}" ]]; then
+  if [[ ! -r "$_zsh_comp_cache_dir/_uvx" || "${commands[uvx]}" -nt "$_zsh_comp_cache_dir/_uvx" ]]; then
+    uvx --generate-shell-completion zsh >| "$_zsh_comp_cache_dir/_uvx.tmp.$$" 2>/dev/null \
+      && mv -f "$_zsh_comp_cache_dir/_uvx.tmp.$$" "$_zsh_comp_cache_dir/_uvx" \
+      && _zsh_comp_dirty=1 \
+      || rm -f "$_zsh_comp_cache_dir/_uvx.tmp.$$"
+  fi
+fi
+fpath=("$_zsh_comp_cache_dir" $fpath)
+unset _zsh_comp_cache_dir
+
 zmodload -i zsh/complist
 autoload -Uz compinit
-mkdir -p "$XDG_CACHE_HOME/zsh"
-compinit -d "$XDG_CACHE_HOME/zsh/zcompdump-$ZSH_VERSION"
-
-# official uv / uvx completion
-if command -v uv >/dev/null 2>&1; then
-  eval "$(uv generate-shell-completion zsh)"
+_zcompdump="$XDG_CACHE_HOME/zsh/zcompdump-$ZSH_VERSION"
+if (( ! _zsh_comp_dirty )) && [[ -r "$_zcompdump" && -n "$_zcompdump"(#qN.mh-24) ]]; then
+  compinit -C -d "$_zcompdump"
+else
+  compinit -d "$_zcompdump"
 fi
+if [[ -r "$_zcompdump" && ( ! -r "${_zcompdump}.zwc" || "$_zcompdump" -nt "${_zcompdump}.zwc" ) ]]; then
+  { zcompile "$_zcompdump" } &!
+fi
+unset _zcompdump _zsh_comp_dirty
 
-if command -v uv >/dev/null 2>&1; then
-  eval "$(uvx --generate-shell-completion zsh)"
+if [[ -r "$XDG_DATA_HOME/google-cloud-sdk/completion.zsh.inc" ]]; then
+  source "$XDG_DATA_HOME/google-cloud-sdk/completion.zsh.inc"
 fi
 
 # custom workaround for: uv run <python-file>
@@ -50,11 +76,12 @@ _uv_run_mod() {
   if [[ "$words[2]" == "run" && "$words[CURRENT]" != -* ]]; then
     _arguments '*:filename:_files'
   else
+    (( $+functions[_uv] )) || autoload -Uz _uv
     _uv "$@"
   fi
 }
 
-(( $+functions[_uv] && $+functions[compdef] )) && compdef _uv_run_mod uv
+(( $+commands[uv] && $+functions[compdef] )) && compdef _uv_run_mod uv
 
 # menu behavior
 zstyle ':completion:*:*:*:*:*' menu select

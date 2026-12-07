@@ -5,7 +5,7 @@ MONITOR_NAME=$(hyprctl monitors -j | jq -r '.[] | select(.focused == true) | .na
 
 # Launch kitty with an override only for HDMI-A-1
 if [ "$MONITOR_NAME" = "HDMI-A-1" ]; then
-  kitty --override "font_size=17"
+  exec kitty --single-instance --instance-group=vertical --override "font_size=17"
 else
-  kitty
+  exec kitty --single-instance --instance-group=main
 fi
