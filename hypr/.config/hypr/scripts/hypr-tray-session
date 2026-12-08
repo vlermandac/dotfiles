@@ -102,7 +102,7 @@ ensure_thunderbird() {
   snapshot="$(clients)"
   address="$(find_thunderbird "$snapshot")"
   if [ -z "$address" ]; then
-    thunderbird -mail >/dev/null 2>&1 &
+    thunderbird -mail >/dev/null 2>&1 9>&- &
     address="$(wait_for find_thunderbird)" || return 1
   fi
   printf '%s\n' "$address"
@@ -113,7 +113,7 @@ ensure_telegram() {
   snapshot="$(clients)"
   address="$(find_telegram "$snapshot")"
   if [ -z "$address" ]; then
-    /usr/bin/Telegram -- >/dev/null 2>&1 &
+    /usr/bin/Telegram -- >/dev/null 2>&1 9>&- &
     address="$(wait_for find_telegram)" || return 1
   fi
   printf '%s\n' "$address"
