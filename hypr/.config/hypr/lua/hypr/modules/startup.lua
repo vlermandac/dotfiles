@@ -32,7 +32,8 @@ for _, entry in ipairs({
     { "LC_TELEPHONE", "en_US.UTF-8" },
     { "LC_MEASUREMENT", "en_US.UTF-8" },
     { "LC_IDENTIFICATION", "en_US.UTF-8" },
-    { "GTK_THEME", "Adwaita:dark" },
+    -- Do not set GTK_THEME here: it pins Adwaita for every program Hyprland starts
+    -- and blocks the live Matugen palette theme in GTK 3, GTK 4 and Qt (gtk3 platform theme).
     { "QT_QPA_PLATFORMTHEME", "gtk3" },
 }) do
     hl.env(entry[1], entry[2])
