@@ -5,6 +5,16 @@ if [[ -n "${commands[oh-my-posh]:-}" ]]; then
   _oh_my_posh_theme="${XDG_CONFIG_HOME:-$HOME/.config}/ohmyposh/config.toml"
   _oh_my_posh_cache="$XDG_CACHE_HOME/zsh/init-omp.zsh"
 
+  # Remember which theme file this shell started with. Read it before the
+  # cache check, so a change in between is caught on the first prompt.
+  zmodload -F zsh/stat b:zstat 2>/dev/null
+  typeset -g _zsh_omp_theme_file="$_oh_my_posh_theme" _zsh_omp_theme_key=
+  typeset -ga _zsh_omp_theme_stat
+  # Fields 2, 8 and 10 are inode, size and modification time. The theme
+  # updater replaces the file by rename, so the inode changes every time.
+  zstat -A _zsh_omp_theme_stat -- "$_zsh_omp_theme_file" 2>/dev/null &&
+    _zsh_omp_theme_key="$_zsh_omp_theme_stat[2]:$_zsh_omp_theme_stat[8]:$_zsh_omp_theme_stat[10]"
+
   if [[ ! -r "$_oh_my_posh_cache" || "$_oh_my_posh_bin" -nt "$_oh_my_posh_cache" || "$_oh_my_posh_theme" -nt "$_oh_my_posh_cache" ]]; then
     _omp_tmp="${_oh_my_posh_cache}.tmp.$$"
     _omp_sec="$(POSH_CONFIG="$_oh_my_posh_theme" "$_oh_my_posh_bin" print secondary --shell=zsh --eval 2>/dev/null)"
@@ -32,6 +42,29 @@ if [[ -n "${commands[oh-my-posh]:-}" ]]; then
     eval "$(oh-my-posh init zsh --strict --config "$_oh_my_posh_theme")"
   fi
   unset _oh_my_posh_bin _oh_my_posh_theme _oh_my_posh_cache
+
+  # The main prompt is rendered on every prompt, so it follows a theme change
+  # by itself. The secondary (continuation) prompt is baked into the cache
+  # above for start-up speed. Refresh it in an open shell when the theme file
+  # is replaced. The check is one builtin stat per prompt. oh-my-posh runs
+  # only after a change.
+  if (( $+builtins[zstat] )); then
+    _zsh_omp_refresh_secondary() {
+      zstat -A _zsh_omp_theme_stat -- "$_zsh_omp_theme_file" 2>/dev/null || return 0
+      local theme_key="$_zsh_omp_theme_stat[2]:$_zsh_omp_theme_stat[8]:$_zsh_omp_theme_stat[10]"
+      [[ "$theme_key" == "$_zsh_omp_theme_key" ]] && return 0
+      _zsh_omp_theme_key="$theme_key"
+      local secondary
+      secondary="$(POSH_CONFIG="$_zsh_omp_theme_file" "${_omp_executable:-oh-my-posh}" print secondary --shell=zsh --eval 2>/dev/null)"
+      # Keep the old prompt when the new theme cannot be rendered.
+      [[ "$secondary" == _omp_secondary_prompt=* ]] || return 0
+      eval "$secondary"
+      PS2=$_omp_secondary_prompt
+    }
+    # Appended after _omp_precmd, which sets PS2 from the stored value.
+    autoload -Uz add-zsh-hook
+    add-zsh-hook precmd _zsh_omp_refresh_secondary
+  fi
 else
   print -P "%F{yellow}[zsh]%f oh-my-posh not found. Install it to enable prompt theming."
 fi
