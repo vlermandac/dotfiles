@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+printf '%s\n' '==> Paru security gate: static PKGBUILD scan'
+if ! command -v aur-scan >/dev/null 2>&1; then
+    printf '%s\n' '[SECURITY BLOCK] aur-scan is not installed.' >&2
+    exit 1
+fi
+
+policy_bin="${AUR_SCAN_POLICY_BIN:-$HOME/.local/bin/aur-scan-policy.py}"
+if [[ ! -x "$policy_bin" ]]; then
+    printf '%s\n' "[SECURITY BLOCK] AUR scan policy executable is missing: $policy_bin" >&2
+    exit 1
+fi
+
+# makepkg keeps git+ sources as bare mirrors in this directory. Git installs
+# its stock hooks/*.sample files into every one; Git never runs .sample files.
+# Remove only files byte-identical to this system's Git templates, so a
+# modified or extra hook is still scanned and still blocks.
+templates=/usr/share/git-core/templates/hooks
+shopt -s nullglob
+for mirror in */; do
+    mirror="${mirror%/}"
+    [[ ! -L "$mirror" && -f "$mirror/HEAD" && -d "$mirror/objects" && -d "$mirror/refs" ]] || continue
+    [[ -d "$mirror/hooks" && ! -L "$mirror/hooks" ]] || continue
+    removed=0
+    for hook in "$mirror"/hooks/*.sample; do
+        name="${hook##*/}"
+        if [[ -f "$hook" && ! -L "$hook" && -f "$templates/$name" ]] && cmp -s -- "$hook" "$templates/$name"; then
+            rm -f -- "$hook"
+            removed=$((removed + 1))
+        fi
+    done
+    (( removed )) && printf '==> Removed %d stock Git sample hook(s) from source mirror %s\n' "$removed" "$mirror"
+done
+shopt -u nullglob
+
+scan_json="$(mktemp)"
+scan_stderr="$(mktemp)"
+trap 'rm -f "$scan_json" "$scan_stderr"' EXIT
+if ! aur-scan scan . --format json --include-info --no-color \
+    > "$scan_json" 2> "$scan_stderr"; then
+    cat "$scan_stderr" >&2
+    printf '%s\n' '[SECURITY BLOCK] Static AUR scanner failed to analyze this recipe.' >&2
+    exit 1
+fi
+cat "$scan_stderr" >&2
+if ! "$policy_bin" "$scan_json"; then
+    printf '%s\n' '[SECURITY BLOCK] Static scanner found an AUR-malware indicator.' >&2
+    exit 1
+fi
+
+printf '%s\n' '==> Paru static security gate passed; continuing with makepkg.'

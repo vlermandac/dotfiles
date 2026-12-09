@@ -1,0 +1,286 @@
+#!/usr/bin/zsh -f
+# Sequential, low-priority maintenance of disposable uv/Docker caches only.
+emulate -LR zsh
+setopt pipefail
+umask 077
+
+case ${1:-} in
+  --dry-run|'') ;;
+  *) print -u2 -- "Usage: ${0:t} [--dry-run]"; exit 2 ;;
+esac
+(( $# <= 1 )) || exit 2
+if [[ ${DISK_HYGIENE_NICED:-0} != 1 ]]; then
+  exec env DISK_HYGIENE_NICED=1 nice -n 19 ionice -c3 /usr/bin/zsh -f "$0" "$@"
+fi
+unset DISK_HYGIENE_NICED
+
+integer dry_run=0 failed=0
+[[ ${1:-} == --dry-run ]] && dry_run=1
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/disk-hygiene
+cache_dir=${XDG_CACHE_HOME:-$HOME/.cache}
+log_file=$state_dir/runs.log
+if (( ! dry_run )); then
+  mkdir -p -- "$state_dir" || exit 1
+  exec 9>"$state_dir/run.lock" || exit 1
+  flock -n 9 || { print -- 'disk-hygiene: another run is active'; exit 0; }
+fi
+
+log() {
+  print -r -- "$*"
+  (( dry_run )) || print -r -- "$*" >> "$log_file"
+  return 0
+}
+
+# Give interactive work priority and stop trying after ten minutes of pressure.
+wait_for_memory() {
+  local pressure_line pressure_value
+  integer attempt
+  for attempt in {1..21}; do
+    if [[ ! -r /proc/pressure/memory ]]; then
+      log 'Memory pressure unavailable; deferring heavy work.'
+      return 1
+    fi
+    IFS= read -r pressure_line < /proc/pressure/memory
+    pressure_value=${${pressure_line#*avg10=}%% *}
+    if [[ $pressure_value == <->(|.<->) ]] && (( pressure_value <= 15 )); then
+      return 0
+    fi
+    log "Memory pressure avg10=$pressure_value exceeds 15; waiting before next heavy step."
+    (( attempt == 21 )) && return 1
+    sleep 30
+  done
+}
+
+# run_step <label> <time limit> <command...>
+run_step() {
+  local label=$1 limit=$2 output
+  shift 2
+  wait_for_memory || { failed=1; return 1; }
+  if [[ $label == 'uv cache prune (guarded force)' ]] && ! uv_force_allowed; then
+    log "uv prune deferred: $uv_block_reason."
+    failed=1
+    return 1
+  fi
+  log "Starting: $label"
+  output=$(timeout --signal=TERM --kill-after=15s "$limit" "$@" 9>&- 2>&1)
+  local result=$?
+  [[ -z $output ]] || log "$output"
+  log "Finished: $label (exit=$result)"
+  (( result == 0 )) || failed=1
+  return $result
+}
+
+# Inspect argv only in memory: do not log commands, environments or credentials.
+# A uv run parent may keep .lock open after its application has started.
+uv_force_allowed() {
+  local uv_pid proc_exe proc_arg child_pid children_file fd_name fd_target
+  local child_env virtual_env age script_file script_dir
+  local -a installed
+  local -a uv_args child_pids
+  uv_block_reason='unreadable or unrecognized uv process'
+  uv_notes=()
+  uv_recreate=()
+  for uv_pid in ${(f)"$(pgrep -x 'uv|uvx' 2>/dev/null)"}; do
+    [[ -d /proc/$uv_pid ]] || continue
+    proc_exe=$(readlink /proc/$uv_pid/exe 2>/dev/null) || return 1
+    [[ ${proc_exe:t} == uv ]] || return 1
+    uv_args=()
+    [[ -r /proc/$uv_pid/cmdline ]] || return 1
+    while IFS= read -r -d '' proc_arg; do uv_args+=("$proc_arg"); done < /proc/$uv_pid/cmdline
+    # Unknown option layouts, uvx, pip/sync/add/tool/cache/etc. fail closed.
+    if [[ ${uv_args[2]:-} != run ]]; then
+      uv_block_reason='a uv command other than "uv run" is active'
+      return 1
+    fi
+    age=$(ps -o etimes= -p "$uv_pid")
+    age=${age//[[:space:]]/}
+    if [[ $age != <-> ]] || (( age < 120 )); then
+      uv_block_reason='a "uv run" started under two minutes ago and may still be installing'
+      return 1
+    fi
+    child_pids=()
+    for children_file in /proc/$uv_pid/task/*/children(N); do
+      child_pids+=(${=$(< "$children_file")})
+    done
+    (( ${#child_pids} )) || return 1
+    for child_pid in ${(u)child_pids}; do
+      virtual_env=''
+      [[ -r /proc/$child_pid/environ ]] || return 1
+      while IFS= read -r -d '' child_env; do
+        [[ $child_env == VIRTUAL_ENV=* ]] && virtual_env=${child_env#VIRTUAL_ENV=}
+      done < /proc/$child_pid/environ
+      if [[ -z $virtual_env ]]; then
+        uv_block_reason='a "uv run" program has no virtual environment set'
+        return 1
+      fi
+      virtual_env=$(realpath -m -- "$virtual_env") || return 1
+      if [[ $virtual_env == $uv_cache || $virtual_env == $uv_cache/* ]]; then
+        # A forced prune deletes every cached environment, including this one.
+        # Verified with uv 0.13.13: a program with installed packages then
+        # fails its next import. Allow the prune only when the environment has
+        # no installed package and its script is known, so that the script can
+        # recreate the environment right after the prune.
+        script_file=''
+        if [[ ${uv_args[3]:-} == --script && -n ${uv_args[4]:-} && ${uv_args[4]} != -* ]]; then
+          script_dir=$(readlink /proc/$uv_pid/cwd 2>/dev/null)
+          script_file=${uv_args[4]}
+          [[ $script_file == /* ]] || script_file=$script_dir/$script_file
+          [[ -n $script_dir && -f $script_file ]] || script_file=''
+        fi
+        installed=($virtual_env/lib/python*/site-packages/*.dist-info(N))
+        if [[ -d $virtual_env ]] && { [[ -z $script_file ]] || (( ${#installed} )) }; then
+          uv_block_reason="a running \"uv run\" program uses the cached environment ${virtual_env:t}, which has installed packages or an unknown script"
+          return 1
+        fi
+        if [[ -n $script_file ]]; then
+          uv_recreate+=("$virtual_env" "$script_file" "$script_dir")
+        else
+          # An earlier prune already deleted it and the script is unknown.
+          uv_notes+=("A running \"uv run\" program (PID $child_pid) lost its cached environment ${virtual_env:t} before this run. Restart it.")
+        fi
+      elif [[ ! -d $virtual_env ]]; then
+        uv_block_reason='a "uv run" program has a missing virtual environment'
+        return 1
+      fi
+    done
+    # A cache file other than the lock means this wrapper may still be using it.
+    for fd_name in /proc/$uv_pid/fd/*(N); do
+      fd_target=$(readlink "$fd_name" 2>/dev/null) || continue
+      if [[ $fd_target == $uv_cache/* && $fd_target != $uv_cache/.lock ]]; then
+        uv_block_reason='a "uv run" wrapper has a cache file open'
+        return 1
+      fi
+    done
+  done
+  uv_block_reason=''
+  return 0
+}
+
+log "[$(date --iso-8601=seconds)] disk-hygiene dry-run=$dry_run"
+root_before=$(df -B1 --output=avail / | tail -n 1)
+
+if (( $+commands[uv] )); then
+  uv_cache=$(uv cache dir --no-config 2>/dev/null)
+  uv_cache=$(realpath -m -- "$uv_cache")
+  if [[ -d $uv_cache ]]; then
+    if (( dry_run )); then
+      log 'DRY RUN: uv cache prune --ci; bounded lock wait; guarded --force only for idle uv run wrappers.'
+    else
+      # Prefer uv's own lock. Only bypass idle wrappers after the bounded attempt.
+      uv_failed_before=$failed
+      if ! run_step 'uv cache prune' 30m env UV_LOCK_TIMEOUT=5 RAYON_NUM_THREADS=1 uv cache prune --ci --no-config; then
+        if uv_force_allowed; then
+          log 'No uv cache writers found; only established "uv run" programs remain.'
+          for cached_env script_file script_dir in $uv_recreate; do
+            log "Cached environment ${cached_env:t} has no installed packages; it is recreated right after the prune."
+          done
+          for uv_note in $uv_notes; do log "WARNING: $uv_note"; done
+          # Recheck immediately before force; this is a conservative process check,
+          # not a lock shared with arbitrary uv invocations started afterwards.
+          if uv_force_allowed; then
+            # Keep the list from this check: later checks rebuild it.
+            recreate_list=("${uv_recreate[@]}")
+            if run_step 'uv cache prune (guarded force)' 30m env UV_LOCK_TIMEOUT=5 RAYON_NUM_THREADS=1 uv cache prune --ci --force --no-config; then
+              failed=$uv_failed_before
+            fi
+            # The prune removed the cached environments of running scripts.
+            # Recreate each one at once, then check that it exists.
+            for cached_env script_file script_dir in "${recreate_list[@]}"; do
+              # No memory-pressure wait here: the environment must not stay missing.
+              log "Starting: recreate cached environment ${cached_env:t}"
+              recreate_output=$(timeout --signal=TERM --kill-after=15s 5m env --chdir="$script_dir" UV_LOCK_TIMEOUT=60 uv sync --script "$script_file" 9>&- 2>&1)
+              recreate_result=$?
+              [[ -z $recreate_output ]] || log "$recreate_output"
+              log "Finished: recreate cached environment ${cached_env:t} (exit=$recreate_result)"
+              if [[ -d $cached_env ]]; then
+                log "Verified: cached environment ${cached_env:t} exists."
+              else
+                log "WARNING: cached environment ${cached_env:t} is missing. Restart the program that uses it."
+                failed=1
+              fi
+            done
+          fi
+        else
+          log "uv prune deferred: $uv_block_reason. No services stopped."
+        fi
+      fi
+    fi
+  else
+    log 'uv cache absent; skipping.'
+  fi
+else
+  log 'uv unavailable; skipping.'
+fi
+
+if (( $+commands[docker] )); then
+  if (( dry_run )); then
+    log 'DRY RUN: docker builder prune --force --filter until=168h'
+    log 'DRY RUN: docker image prune --force (dangling only; images referenced by containers retained)'
+  else
+    run_step 'Docker build cache older than a week' 10m docker builder prune --force --filter until=168h || :
+    run_step 'Docker dangling images' 10m docker image prune --force || :
+  fi
+else
+  log 'Docker unavailable; skipping.'
+fi
+
+# Read only aggregate directory sizes, never file contents. Do not follow links
+# or descend into other filesystems. Run du once per root, sequentially.
+# Each root is reported at one depth: ~/Workspace one level deeper than the
+# others, so a single project shows up instead of only "Projects".
+local_snapshot=''
+for scan_spec in "$cache_dir:1" "${XDG_DATA_HOME:-$HOME/.local/share}:1" "$HOME/Workspace:2" /var/cache/pacman:1; do
+  scan_dir=${scan_spec%:*}
+  scan_depth=${scan_spec##*:}
+  [[ -d $scan_dir ]] || continue
+  wait_for_memory || { failed=1; break; }
+  scan_output=$(timeout --signal=TERM --kill-after=5s 15m du -x -B1 --max-depth=$scan_depth -- "$scan_dir" 9>&- 2>/dev/null)
+  scan_result=$?
+  if (( scan_result == 124 || scan_result == 137 )); then
+    log "Directory sizes timed out; omitted: $scan_dir"
+    continue
+  fi
+  # du exits 1 when one subdirectory is unreadable. Its other totals are valid.
+  (( scan_result == 0 )) || log "Directory sizes partly unreadable: $scan_dir"
+  scan_output=$(print -r -- "$scan_output" | awk -F '\t' -v root="$scan_dir" -v depth="$scan_depth" '
+    index($2, root "/") == 1 { rest = substr($2, length(root) + 2); if (split(rest, parts, "/") == depth) print }')
+  [[ -z $scan_output ]] || local_snapshot+="$scan_output"$'\n'
+done
+
+summary=''
+if [[ -n $local_snapshot ]]; then
+  if [[ -r $state_dir/sizes.tsv ]]; then
+    summary=$(awk -F '\t' 'NR==FNR { old[$2]=$1; next } $2 in old && $1>old[$2] { printf "%.0f\t%s\n", $1-old[$2], $2 }' \
+      "$state_dir/sizes.tsv" <(print -rn -- "$local_snapshot") | sort -nr | head -n 5 |
+      numfmt --to=iec-i --suffix=B --field=1 --delimiter=$'\t')
+    log "Growth since previous successful run:"$'\n'"${summary:-none among measured directories}"
+  else
+    summary=$(print -rn -- "$local_snapshot" | sort -nr | head -n 5 |
+      numfmt --to=iec-i --suffix=B --field=1 --delimiter=$'\t')
+    log "First size baseline; largest measured directories:"$'\n'"$summary"
+  fi
+  if (( ! dry_run )); then
+    print -rn -- "$local_snapshot" > "$state_dir/sizes.tsv.new"
+    mv -- "$state_dir/sizes.tsv.new" "$state_dir/sizes.tsv"
+  fi
+fi
+
+root_after=$(df -B1 --output=size,avail / | tail -n 1)
+root_values=(${=root_after})
+integer root_size=${root_values[1]} root_available=${root_values[2]}
+integer root_delta=$(( root_available - root_before ))
+log "Filesystem available-space change: $root_delta bytes (includes concurrent writes and btrfs sharing; not attributable solely to cleanup)."
+log 'Per-tool reclaimed totals above are tool estimates; btrfs snapshots/hardlinks can retain extents.'
+if (( root_available * 100 < root_size * 15 )); then
+  log 'WARNING: / has less than 15% available space.'
+  if (( dry_run )); then
+    log "DRY RUN: would notify with directory growth/baseline: $summary"
+  elif (( $+commands[notify-send] )); then
+    timeout 10s notify-send --app-name=disk-hygiene --urgency=critical \
+      --hint=boolean:transient:true 'Disk space below 15% free' \
+      "Growing directories (largest directories on the first run):"$'\n'"${summary:-Directory sizes unavailable; see runs.log}" \
+      9>&- || log 'Desktop notification unavailable; warning retained in log.'
+  fi
+fi
+log "[$(date --iso-8601=seconds)] finished (errors-or-deferred=$failed)"
+exit $failed

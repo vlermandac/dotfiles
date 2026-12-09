@@ -1,0 +1,13 @@
+[Unit]
+Description=Prune disposable uv and Docker caches; warn about low disk space
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/disk-hygiene
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=25%
+MemoryHigh=512M
+MemoryMax=1G
+TimeoutStartSec=90min
