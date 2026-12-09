@@ -9,7 +9,8 @@ return {
     "LazyVim/LazyVim",
     opts = {
       colorscheme = function()
-        require("neopywal").setup({})
+        -- "warn" hides the info popup shown on every wallpaper-driven recompile.
+        require("neopywal").setup({ notify = "warn" })
         vim.cmd.colorscheme("neopywal")
       end,
     },
