@@ -16,7 +16,19 @@ if [[ -n "${commands[oh-my-posh]:-}" ]]; then
   zstat -A _zsh_omp_theme_stat -- "$_zsh_omp_theme_file" 2>/dev/null &&
     _zsh_omp_theme_key="$_zsh_omp_theme_stat[2]:$_zsh_omp_theme_stat[8]:$_zsh_omp_theme_stat[10]"
 
-  if [[ ! -r "$_oh_my_posh_cache" || "$_oh_my_posh_bin" -nt "$_oh_my_posh_cache" || "$_oh_my_posh_theme" -nt "$_oh_my_posh_cache" ]]; then
+  # (AI-assisted) Matugen's transient arrow is constant between palette changes.
+  # Let Oh My Posh render it once. Dynamic themes retain the normal per-command path.
+  _zsh_omp_transient() {
+    [[ -r $_zsh_omp_theme_file ]] || return 1
+    local theme="$(<"$_zsh_omp_theme_file")" section
+    [[ $theme == *$'\n[transient_prompt]\n'* ]] || return
+    section=${theme#*$'\n[transient_prompt]\n'}
+    section=${section%%$'\n['*}
+    [[ $section == $'background = "transparent"\nforeground = "#'[[:xdigit:]](#c6)$'"\ntemplate = "❯ "\n' ]] || return
+    POSH_CONFIG="$_zsh_omp_theme_file" "${_omp_executable:-oh-my-posh}" print transient --shell=zsh 2>/dev/null
+  }
+
+  if [[ ! -r "$_oh_my_posh_cache" || "${(%):-%x}" -nt "$_oh_my_posh_cache" || "$_oh_my_posh_bin" -nt "$_oh_my_posh_cache" || "$_oh_my_posh_theme" -nt "$_oh_my_posh_cache" ]]; then
     _omp_tmp="${_oh_my_posh_cache}.tmp.$$"
     _omp_sec="$(POSH_CONFIG="$_oh_my_posh_theme" "$_oh_my_posh_bin" print secondary --shell=zsh --eval 2>/dev/null)"
     "$_oh_my_posh_bin" init zsh --strict --print --config "$_oh_my_posh_theme" 2>/dev/null | \
@@ -26,6 +38,12 @@ if [[ -n "${commands[oh-my-posh]:-}" ]]; then
         { print }
       ' >| "$_omp_tmp"
     if [[ -s "$_omp_tmp" ]]; then
+      if [[ "$(<"$_omp_tmp")" == *'PS1=$_omp_transient_prompt'* ]]; then
+        _omp_arrow="$(_zsh_omp_transient)" || _omp_arrow=
+        print -r -- "_omp_transient_prompt=${(qqqq)_omp_arrow}" >> "$_omp_tmp"
+        print -r -- "_zsh_omp_theme_key=${(qqqq)_zsh_omp_theme_key}" >> "$_omp_tmp"
+        unset _omp_arrow
+      fi
       mv -f "$_omp_tmp" "$_oh_my_posh_cache"
       zcompile "$_oh_my_posh_cache" 2>/dev/null
     else
@@ -67,12 +85,15 @@ if [[ -n "${commands[oh-my-posh]:-}" ]]; then
       zstat -A _zsh_omp_theme_stat -- "$_zsh_omp_theme_file" 2>/dev/null || return 0
       local theme_key="$_zsh_omp_theme_stat[2]:$_zsh_omp_theme_stat[8]:$_zsh_omp_theme_stat[10]"
       [[ "$theme_key" == "$_zsh_omp_theme_key" ]] && return 0
-      _zsh_omp_theme_key="$theme_key"
+      if (( ${+_omp_transient_prompt} )); then
+        _omp_transient_prompt="$(_zsh_omp_transient)" || _omp_transient_prompt=
+      fi
       local secondary
       secondary="$(POSH_CONFIG="$_zsh_omp_theme_file" "${_omp_executable:-oh-my-posh}" print secondary --shell=zsh --eval 2>/dev/null)"
       # Keep the old prompt when the new theme cannot be rendered.
       [[ "$secondary" == _omp_secondary_prompt=* ]] || return 0
       eval "$secondary"
+      _zsh_omp_theme_key="$theme_key"
       PS2=$_omp_secondary_prompt
     }
     # Appended after _omp_precmd, which sets PS2 from the stored value.

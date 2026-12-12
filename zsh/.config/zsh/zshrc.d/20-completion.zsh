@@ -60,7 +60,11 @@ _zcompdump="$XDG_CACHE_HOME/zsh/zcompdump-$ZSH_VERSION"
 if (( ! _zsh_comp_dirty )) && [[ -r "$_zcompdump" && -n "$_zcompdump"(#qN.mh-24) ]]; then
   compinit -C -d "$_zcompdump"
 else
-  compinit -d "$_zcompdump"
+  # (AI-assisted) A successful audit of an unchanged dump leaves its mtime
+  # untouched. Renew it once so the next shell can use the 24-hour fast path.
+  if compinit -d "$_zcompdump" && [[ -f "$_zcompdump" && -z "$_zcompdump"(#qN.mh-24) ]]; then
+    touch -c -- "$_zcompdump"
+  fi
 fi
 if [[ -r "$_zcompdump" && ( ! -r "${_zcompdump}.zwc" || "$_zcompdump" -nt "${_zcompdump}.zwc" ) ]]; then
   { zcompile "$_zcompdump" } &!
