@@ -268,7 +268,7 @@ start_session() {
     return
   fi
 
-  hyprctl dispatch workspace 3 >/dev/null 2>&1 || true
+  hyprctl dispatch 'hl.dsp.focus({ workspace = 3 })' >/dev/null 2>&1 || true
 
   if [ -x "$MEDIA_STACK_HELPER" ]; then
     "$MEDIA_STACK_HELPER" >/dev/null 2>&1 9>&- &

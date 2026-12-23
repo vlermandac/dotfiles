@@ -10,9 +10,6 @@ local M = {
         horizontal = "DP-3",
     },
     paths = {
-        launcher = home .. "/Workspace/Projects/system/unified-quickshell/scripts/toggle-launcher",
-        browser_omnibar = home .. "/Workspace/Projects/system/unified-quickshell/scripts/toggle-browser-omnibar",
-        wallpaper_picker = home .. "/Workspace/Projects/system/unified-quickshell/scripts/toggle-wallpaper-picker",
         screenshot = home .. "/.local/bin/hyprshot-region-trim.sh",
         brightness = home .. "/.local/bin/monitor-brightness-sync.sh",
         blue_light = home .. "/.local/bin/toggle-blue-light.sh",

@@ -8,18 +8,18 @@ end)
 hl.bind(main_mod .. " + Q", hl.dsp.window.close())
 hl.bind(
 	main_mod .. " + M",
-	settings.dsp_shell("command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch exit")
+	settings.dsp_shell("command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch 'hl.dsp.exit()'")
 )
 hl.bind(main_mod .. " + E", hl.dsp.exec_cmd(settings.file_manager))
 hl.bind(main_mod .. " + F", hl.dsp.window.fullscreen({ action = "toggle", mode = "fullscreen" }))
 hl.bind(main_mod .. " + V", hl.dsp.window.float({ action = "toggle" }))
-hl.bind(main_mod .. " + SPACE", hl.dsp.exec_cmd(settings.paths.launcher))
-hl.bind(main_mod .. " + O", hl.dsp.exec_cmd(settings.paths.browser_omnibar))
+hl.bind(main_mod .. " + SPACE", hl.dsp.global("quickshell:toggleLauncher"))
+hl.bind(main_mod .. " + O", hl.dsp.global("quickshell:toggleBrowserOmnibar"))
 -- (AI-assisted) Reserved Ask AI action; currently a silent placeholder.
 hl.bind(main_mod .. " + A", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/ask-ai"))
 hl.bind(main_mod .. " + B", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/desktop-bitwarden"))
 hl.bind(main_mod .. " + ALT + C", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/send-clipboard-to-phone"))
-hl.bind(main_mod .. " + SHIFT + T", hl.dsp.exec_cmd(settings.paths.wallpaper_picker))
+hl.bind(main_mod .. " + SHIFT + T", hl.dsp.global("quickshell:toggleWallpaper"))
 hl.bind(main_mod .. " + P", hl.dsp.window.pseudo())
 hl.bind(main_mod .. " + R", settings.toggle_split_or_scrolling_stack())
 
@@ -185,6 +185,6 @@ hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { locked = tr
 hl.bind("XF86AudioPlay", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
 hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), { locked = true })
 
-hl.bind(main_mod .. " + X", hl.dsp.exec_cmd("quickshell ipc -p /home/vlermanda/Workspace/Projects/system/unified-quickshell/shell call shell dismissNotificationPopups"))
+hl.bind(main_mod .. " + X", hl.dsp.global("quickshell:dismissNotificationPopups"))
 
 hl.bind("CTRL + SHIFT + 2", hl.dsp.global("com.t3tools.T3Code:capture-window"))
