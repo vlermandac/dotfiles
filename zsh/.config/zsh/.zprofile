@@ -68,7 +68,8 @@ if command -v pass >/dev/null 2>&1; then
   # Example entries:
   #   pass insert api/openai
 
-  OPENAI_API_KEY="$(pass show api/openai 2>/dev/null | head -n1)"
+  # A stuck GnuPG (a stale lock, an unanswered prompt) must not hold up the shell.
+  OPENAI_API_KEY="$(timeout -k 1 3 pass show api/openai 2>/dev/null | head -n1)"
 
   [[ -n "$OPENAI_API_KEY" ]] && export OPENAI_API_KEY
 fi
